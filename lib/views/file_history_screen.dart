@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:simplest_document_scanner/simplest_document_scanner.dart';
 import '../models/file_history_model.dart';
 import '../services/file_history_service.dart';
 import '../widgets/file_item_widget.dart';
@@ -24,52 +28,73 @@ class FileHistoryScreenState extends State<FileHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    _historyService.loadAndEmitHistory();
     _historyStream = _historyService.historyStream;
-    _loadHistory();
+    _isLoading = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _historyService.cleanupNonExistentFiles();
     });
   }
 
-  Future<void> _loadHistory() async {
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 300));
-    setState(() => _isLoading = false);
-  }
+  Future<void> _startScanner(BuildContext context) async {
+    try {
+      // CORRECT USAGE based on the package documentation
+      final document = await SimplestDocumentScanner.scanDocuments(
+        options: const DocumentScannerOptions(
+          maxPages: 8,
+          returnJpegs: true,
+          returnPdf: false,
+          android: AndroidScannerOptions(
+            scannerMode: DocumentScannerMode.full,
+          ),
+        ),
+      );
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('File History'),
-        actions: [
-          // IconButton(
-          //   icon: const Icon(Icons.favorite),
-          //   onPressed: () {
-          //     Navigator.push(
-          //       context,
-          //       MaterialPageRoute(
-          //         builder: (context) => FavoriteFilesScreen(),
-          //       ),
-          //     );
-          //   },
-          //   tooltip: 'View favorites',
-          // ),
-        ],
-      ),
-      body: Column(
-        children: [
-          SearchBarWidget(
-            onSearchChanged: (query) {
-              setState(() => _searchQuery = query);
-            },
-          ),
-          Expanded(
-            child: _buildHistoryList(),
-          ),
-        ],
-      ),
-    );
+      if (document == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Scan cancelled')),
+        );
+        return;
+      }
+
+      // Save each scanned page
+      for (final page in document.pages) {
+        // Save image bytes to file
+        final tempDir = await getTemporaryDirectory();
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final imagePath = '${tempDir.path}/scan_${timestamp}_${page.index}.jpg';
+        final imageFile = File(imagePath);
+        await imageFile.writeAsBytes(page.bytes);
+
+        // Add to history
+        await _historyService.addProcessedFile(
+          imagePath,
+          documentType: 'Scanned Page ${page.index + 1}',
+        );
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved ${document.pages.length} scanned pages'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } on DocumentScanException catch (error,s) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Scan failed: ${error.message}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      print("$error \n $s");
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Widget _buildHistoryList() {
@@ -85,7 +110,7 @@ class FileHistoryScreenState extends State<FileHistoryScreen> {
             icon: Icons.error_outline,
             message: 'Error loading files',
             actionText: 'Retry',
-            onAction: _loadHistory,
+            onAction: _historyService.loadAndEmitHistory,
           );
         }
 
@@ -93,10 +118,6 @@ class FileHistoryScreenState extends State<FileHistoryScreen> {
           return EmptyStateWidget(
             icon: Icons.history,
             message: 'No files processed yet',
-            actionText: 'Scan a document',
-            onAction: () {
-              // Navigate to scanner
-            },
           );
         }
 
@@ -171,6 +192,53 @@ class FileHistoryScreenState extends State<FileHistoryScreen> {
       },
     );
   }
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('File History'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.favorite,color: Colors.redAccent,),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const FavoriteFilesScreen(),
+                ),
+              );
+            },
+            tooltip: 'View Favorites',
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              _historyService.loadAndEmitHistory();
+            },
+            tooltip: 'View favorites',
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          SearchBarWidget(
+            onSearchChanged: (query) {
+              setState(() => _searchQuery = query);
+            },
+          ),
+          Expanded(
+            child: _buildHistoryList(),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _startScanner(context),
+        icon: const Icon(Icons.camera_alt),
+        label: const Text('Scan Document'),
+      ),
+    );
+  }
+
 
   @override
   void dispose() {

@@ -55,9 +55,9 @@ class FileItemWidget extends StatelessWidget {
   }
 
   Widget _buildThumbnail() {
-    if (file.thumbnailPath != null && File(file.thumbnailPath!).existsSync()) {
+    if (File(file.filePath).existsSync()) {
       return Image.file(
-        File(file.thumbnailPath!),
+        File(file.filePath),
         width: 40,
         height: 40,
         fit: BoxFit.cover,

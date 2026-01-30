@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'dart:async';
 import '../services/file_history_service.dart';
 import '../models/file_history_model.dart';
 import '../widgets/file_item_widget.dart';
@@ -18,30 +18,45 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
   final FileHistoryService _historyService = FileHistoryService();
   String _searchQuery = '';
   bool _isLoading = true;
+  bool _isRefreshing = false;
   List<FileHistory> _allFavorites = [];
   List<FileHistory> _filteredFavorites = [];
+  StreamSubscription<List<FileHistory>>? _historySubscription;
 
   @override
   void initState() {
     super.initState();
-    _loadFavorites();
+    _setupHistoryListener();
   }
 
-  Future<void> _loadFavorites() async {
-    setState(() => _isLoading = true);
+  void _setupHistoryListener() {
+    // Cancel any existing subscription first
+    // _historySubscription?.cancel();
 
-    // Listen to history stream and filter favorites
-    _historyService.historyStream.listen((allFiles) {
-      final favorites = allFiles.where((file) => file.isFavorite).toList();
-      print("favorites.length: ${favorites.length}");
-      setState(() {
-        _allFavorites = favorites;
-        _filteredFavorites = _applySearchFilter(favorites, _searchQuery);
-        _isLoading = false;
-      });
-    }, onError: (error) {
-      setState(() => _isLoading = false);
-    });
+    // Set up a new listener
+    _historyService.loadAndEmitHistory();
+    _historySubscription = _historyService.historyStream.listen(
+          (allFiles) {
+            print(allFiles.length);
+        if (mounted) {
+          final favorites = allFiles.where((file) => file.isFavorite).toList();
+          setState(() {
+            _allFavorites = favorites;
+            _filteredFavorites = _applySearchFilter(favorites, _searchQuery);
+            _isLoading = false;
+            _isRefreshing = false;
+          });
+        }
+      },
+      onError: (error) {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _isRefreshing = false;
+          });
+        }
+      },
+    );
   }
 
   List<FileHistory> _applySearchFilter(List<FileHistory> files, String query) {
@@ -63,9 +78,20 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
   }
 
   Future<void> _refreshFavorites() async {
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 500));
-    _loadFavorites();
+    if (_isRefreshing) return;
+
+    setState(() => _isRefreshing = true);
+
+    // Force a refresh by triggering cleanup
+    await _historyService.cleanupNonExistentFiles();
+
+    // Wait a moment for the stream to update
+    await Future.delayed(const Duration(milliseconds: 300));
+
+    // If still refreshing after delay, stop it
+    if (mounted && _isRefreshing) {
+      setState(() => _isRefreshing = false);
+    }
   }
 
   Future<void> _removeAllFavorites() async {
@@ -101,7 +127,7 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
     }
   }
 
-  _buildAppBar() {
+  AppBar _buildAppBar() {
     return AppBar(
       title: const Text('Favorites'),
       centerTitle: false,
@@ -219,7 +245,9 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
   Widget _buildFavoritesList() {
     return RefreshIndicator(
       onRefresh: _refreshFavorites,
-      child: ListView.separated(
+      child: _isRefreshing
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: _filteredFavorites.length,
         separatorBuilder: (context, index) => const Divider(height: 1),
@@ -278,7 +306,7 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
                 );
               },
               onFavorite: () => _historyService.toggleFavorite(file.id),
-              showFavorite: false, // Don't show favorite button in favorites screen
+              showFavorite: false,
             ),
           );
         },
@@ -286,22 +314,8 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
     );
   }
 
-  Widget _buildFloatingActionButton() {
-    if (_allFavorites.isEmpty) return const SizedBox.shrink();
-
-    return FloatingActionButton.extended(
-      onPressed: () {
-        // Export favorites as PDF or ZIP
-        _exportFavorites();
-      },
-      icon: const Icon(Icons.ios_share),
-      label: const Text('Export All'),
-      backgroundColor: Theme.of(context).primaryColor,
-    );
-  }
 
   Future<void> _exportFavorites() async {
-    // Show export options
     showModalBottomSheet(
       context: context,
       builder: (context) => Container(
@@ -344,7 +358,6 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
   }
 
   Future<void> _exportAsPdf() async {
-    // TODO: Implement PDF export functionality
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Exporting as PDF...'),
@@ -354,7 +367,6 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
   }
 
   Future<void> _exportAsZip() async {
-    // TODO: Implement ZIP export functionality
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Exporting as ZIP...'),
@@ -407,7 +419,11 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
     );
   }
 
-  Widget _buildStatItem({required IconData icon, required String value, required String label,}) {
+  Widget _buildStatItem({
+    required IconData icon,
+    required String value,
+    required String label,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -452,21 +468,21 @@ class FavoriteFilesScreenState extends State<FavoriteFilesScreen> {
           _buildStatistics(),
           Expanded(
             child:
-            _isLoading
-                ? const LoadingEmptyState(message: 'Loading favorites...')
-                :
-            _filteredFavorites.isEmpty
-                ? _buildEmptyState()
-                : _buildFavoritesList(),
+            // _isLoading
+            //     ? const LoadingEmptyState(message: 'Loading favorites...')
+            //     : _filteredFavorites.isEmpty
+            //     ? _buildEmptyState()
+            //     :
+            _buildFavoritesList(),
           ),
         ],
       ),
-      floatingActionButton: _buildFloatingActionButton(),
     );
   }
 
   @override
   void dispose() {
+    _historySubscription?.cancel();
     super.dispose();
   }
 }

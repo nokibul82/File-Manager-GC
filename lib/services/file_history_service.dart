@@ -19,6 +19,17 @@ class FileHistoryService {
 
   Stream<List<FileHistory>> get historyStream => _historyController.stream;
 
+  Future<void> loadAndEmitHistory() async {
+    print('loadAndEmitHistory() called');
+    try {
+      final history = await _loadHistory();
+      _historyController.add(history);
+    } catch (e) {
+      print('Error loading history: $e');
+      _historyController.addError(e);
+    }
+  }
+
   Future<void> addProcessedFile(
       String filePath, {
         List<String>? imagePaths,

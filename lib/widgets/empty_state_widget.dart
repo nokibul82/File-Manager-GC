@@ -12,7 +12,7 @@ class EmptyStateWidget extends StatelessWidget {
   final Widget? customIcon;
 
   const EmptyStateWidget({
-    Key? key,
+    super.key,
     required this.icon,
     required this.message,
     this.actionText,
@@ -22,7 +22,7 @@ class EmptyStateWidget extends StatelessWidget {
     this.iconColor = Colors.grey,
     this.showLoading = false,
     this.customIcon,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
